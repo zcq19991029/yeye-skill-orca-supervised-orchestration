@@ -1,0 +1,57 @@
+# 这是给人看的默认配置表。模型名可以改成你当前 Orca 或 OpenCode 能识别的精确 ID。
+# 当前对话中用户明确指定的内容优先于这里的配置。
+
+roles:
+  captain:
+    label: 主会话
+    agent: antigravity
+    model: Gemini Neon
+    surface: chat
+    purpose: 统筹目标、拆解任务、处理复杂判断、验收汇总
+
+  complex:
+    label: 复杂任务
+    agent: antigravity
+    model: Gemini Neon
+    surface: chat
+    purpose: 架构、复杂诊断、跨文件整合、独立复核
+
+  backend:
+    label: 后端实现
+    agent: codex
+    model: user-selected
+    surface: chat
+    purpose: 后端代码、数据库接口、集成测试
+
+  visual:
+    label: 生图和视觉任务
+    agent: codex
+    model: user-selected
+    surface: chat
+    purpose: 生图、图像处理、视觉验收、素材打包
+
+  medium:
+    label: 中等实现
+    agent: opencode
+    model: deepseek/deepseek-v4-pro
+    surface: chat
+    purpose: 局部实现、有限重构、测试修复
+
+  routine:
+    label: 普通机械任务
+    agent: opencode
+    model: deepseek/deepseek-flash
+    surface: chat
+    purpose: 检索、盘点、提取、重复修改、静态检查
+
+  light:
+    label: 轻量任务
+    agent: opencode
+    model: user-selected-h-prefixed-model
+    surface: chat
+    purpose: 简单搜索、格式整理、短小验证
+
+limits:
+  max_parallel_workers: 4
+  max_nested_delegation_depth: 0
+  require_separate_final_reviewer: true

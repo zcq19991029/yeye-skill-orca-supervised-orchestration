@@ -1,0 +1,4 @@
+interface:
+  display_name: "Orca Multi Agent Coordinator"
+  short_description: "Route Orca chat agents by task difficulty and collect evidence"
+  default_prompt: "Use the multi-agent routing rules to split this task, dispatch suitable Orca chat agents, wait for reports, and complete acceptance review."
