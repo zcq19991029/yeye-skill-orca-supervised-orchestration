@@ -1,6 +1,6 @@
 ---
 name: orca-supervised-orchestration
-description: Use when the user wants the main chat to supervise multiple Orca sessions, choose different agents or models by task difficulty, run parallel work, receive worker results, or complete staged review and acceptance.
+description: Orca 多 Agent 监督式编排：由主会话统筹拆解，按任务难度分派不同模型并行执行、阶段审核验收并省 Token 调度。
 ---
 
 # Orca Supervised Orchestration
