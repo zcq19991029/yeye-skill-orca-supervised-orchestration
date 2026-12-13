@@ -1,83 +1,96 @@
-# Orca Supervised Orchestration
+# orca-supervised-orchestration · Orca 主控监督与多 Agent 路由编排
 
-这是一个给 Codex 使用的多 Agent 协作 Skill。它把一个复杂任务交给主会话统一安排，再把不同类型的工作分给不同 Agent 和模型。
+> 让当前主聊天窗口成为「总控舰长（Captain）」，按任务难度自动路由到不同 Agent 与模型（如 Antigravity / Codex / OpenCode），在独立工作树中并行派发 Worker、接收实证结果、分阶段复核验收，并在收尾时自动清理 Worker 终端与临时分支。
 
-## 用一句话理解
+---
 
-主会话负责想清楚目标、拆任务、安排人、检查结果。子 Agent 负责一件具体的工作，完成后把文件、命令和实际结果发回主会话。
+## 一、适用场景与解决的痛点
 
-## 默认分工
+当你面对一个跨前后端、多模块、需要并行推进的大型开发或排查任务时，单会话往往力不从心：
 
-| 工作 | 默认 Agent | 默认模型偏好 |
-|---|---|---|
-| 主会话和复杂判断 | Antigravity | Gemini Neon |
-| 后端实现 | Codex | 用户指定的 Codex 模型 |
-| 生图和视觉任务 | Codex | 用户指定的 Codex 模型 |
-| 中等局部实现 | OpenCode | DeepSeek Pro |
-| 普通机械工作 | OpenCode | DeepSeek Flash |
-| 轻量检索 | OpenCode | 用户指定的 H 开头轻量模型 |
+1. **所有活都塞在一个会话里，上下文很快爆掉、越写越糊涂**
+   - **真实场景**：需要同时改后端数据库接口、写前端页面、做全量回归测试，还要做独立代码审查。单会话来回切换，AI 经常改了后面忘了前面。
+   - **本 Skill 解法**：主控把大目标拆成互不重叠的原子任务（Task）与依赖关系（Run），用 `new-child` 子工作树让多个 Worker 并行施工，各干各的、互不踩文件，完成后由 `worker_done` 自动唤醒主控汇总验收。
 
-这些只是默认值。用户在当前对话中指定 Agent 或模型时，以当前对话为准。项目也可以放置 `.orca/agent-routing.yaml` 覆盖默认分工。
+2. **简单活浪费顶级贵模型，复杂活又派给了弱模型**
+   - **真实场景**：全局搜索替换、机械改文案这类脏活累活也在消耗最贵的模型额度；而复杂的架构诊断或数据库迁移却需要高能力模型坐镇。
+   - **本 Skill 解法**：内置**用户可控的路由表**（`references/agent-routing.yaml`），按角色分配最合适的 Agent 与模型（如：复杂架构与最终验收用 Antigravity/Gemini，后端与图像生产用 Codex，中等改造用 OpenCode DeepSeek Pro，机械排查用轻量模型），且用户在对话中随口指定的路由永远拥有最高优先级。
 
-## 它能做什么
+3. **子代理“自己改自己审”，干完留下一堆僵尸终端和脏分支**
+   - **真实场景**：Worker 说“我改完了且自测通过”，结果根本没合并或留了一堆未释放的终端和孤儿 worktree。
+   - **本 Skill 解法**：强制「实现与最终审查分离」、统一 5 行实证回报格式（状态/产出/验证/未解决/下一步），并内置**强制收尾清理门槛**：验收完成后必须通过 `worker-release` 释放所有 Worker 终端，合并验证通过的分支并清理临时 worktree。
 
-- 把任务拆成有依赖关系的 Task
-- 让互不冲突的 Task 并行执行
-- 给每个 Task 指定唯一负责人
-- 让不同 Task 使用不同 Agent 和模型
-- 子 Agent 完成后自动把结果回传给主会话
-- 让主会话检查实现、测试和最终复核
-- 对失败任务进行定向补派
-- 保留 Orca 的 Run、Task、Dispatch 和工作树状态
+---
 
-## 为什么叫 supervised orchestration
+## 二、核心能力与执行流程
 
-`supervised` 表示主会话始终负责监督、验收和汇总。`orchestration` 表示它负责安排多个 Agent 的顺序、依赖和并行关系。这个名称比只强调“多 Agent”更准确，因为本 Skill 的重点是主会话统筹全流程。
+本 Skill 以 Orca 原生 Run / Task / Dispatch 为状态底座，完整生命周期如下：
 
-## 小白使用方法
+1. **路由确认与前置门控**
+   - 按「当前对话显式指定 → 项目 `.orca/agent-routing.yaml` → 用户模板 `references/agent-routing.yaml` → 默认角色表」顺序解析路由。
+   - 若同时启用了 `$orca-deep-ask`（如在面板开启「开局先做深度追问」），主控必须先走完深度追问并获用户确认，**确认前严禁建 Run 或派 Worker**。
+2. **拆解原子任务与依赖关系**
+   - 只拆分有意义、文件边界不重叠的任务；小而独立的任务直接完成，不为了编排而编排。
+   - 创建 1 个 Orca Run 和带显式依赖的原子 Tasks，每个 Task 指定唯一负责人。
+3. **派发 Worker 与并行施工**
+   - 并发编辑使用 `new-child` 独立工作树；只读分析或不重叠文件可使用 `current`。
+   - 每个 Worker 收到完整的自包含 Spec（目标、输入文件、允许编辑范围、Agent/模型、依赖假设、必跑检查项、回报格式）。
+   - 严禁主控写轮询脚本死等，统一由 `worker_done` 自动唤醒主控。
+4. **分阶段验收与独立复核**
+   - 主控核查 Worker 回传的命令与真实输出，拒绝空口“已完成”。
+   - 高风险任务遵循「需求 → 实现 → 验证 → 独立审查 → 集成」，审查 Worker 不得审批自己的代码。
+5. **强制清理收尾**
+   - 验收完成后，执行 `orca orchestration worker-release --dispatch <dispatch_id>` 释放所有已结束的 Worker 终端，并用 `orca orchestration worker-list` 确认无 `reclaimable` 残留；合并已验证改动并删除临时 worktree/分支。
 
-在主会话直接说：
+---
 
+## 三、触发口令与真实对话示例
+
+你可以直接复制下面的模板发给 AI：
+
+### 示例 1：启动多 Agent 并行开发（让主控自动展示路由表）
 ```text
-请使用多 Agent 协作完成这个任务。
-主会话用 Gemini Neon。
-后端交给 Codex。
-普通检索和机械工作交给 OpenCode 的 DeepSeek Flash。
-局部实现交给 OpenCode 的 DeepSeek Pro。
-完成后由主会话验收并汇总。
+请使用 $orca-supervised-orchestration。
+我要给当前项目同时完成三件事：
+1. 后端新增成绩导出 API 与单测；
+2. 前端新增导出按钮与进度弹窗；
+3. 全仓库排查并修复遗留的 console.log。
+请先给我一份任务拆分与 Agent/模型路由表，我确认后再创建 Run 并行派发 Worker。
 ```
 
-如果没有指定模型，Skill 会读取项目配置。配置无法判断时，主会话会给出一张简短选择表，再继续执行。
-
-## 任务完成标准
-
-主会话不会只根据“完成了”这句话结束任务。它还要核对修改文件、执行命令、实际输出、未解决问题，以及最终复核是否由不同 Agent 完成。
-
-## 借鉴来源
-
-设计参考了公开的 DeepSeek Harness 多 Agent 项目，包括 captain 统筹、依赖任务、持久成员、直接消息、任务质量门和可恢复执行。执行入口仍然是 Orca 的 Run、Task、Dispatch 和 worker 回传机制。
-
-- [dsh-agent-teams](https://github.com/NanmiCoder/dsh-agent-teams)
-- [dsh-multi-model-orchestrator](https://github.com/ToxicantX/dsh-multi-model-orchestrator)
-- [DeepSeek Harness Agent API](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/core/agent/README.md)
-
-逐项借鉴记录见 `references/public-inspiration.md`。
-
-## Skill 还是插件
-
-当前保留 Skill 作为核心最方便。Skill 能处理主会话的上下文判断、模型路由、Run、Task、依赖、worker 回传和最终验收。
-
-以后可以增加一个 Orca `worker-panel` 插件作为可视化层。插件接口已经支持显示当前工作区的 Agent、状态、会话和任务标题，也能监听 Agent 状态变化和保存路由配置。插件接口目前没有完整替代 Run、Task、worker-start 和 worker_done 的编排能力，模型参数也不能在所有 `agent.launch` 调用中直接指定，所以插件适合显示和配置，Skill 继续负责真正的派活和验收。
-
-详细评估见 `references/plugin-evaluation.md`。
-
-## 验证
-
-OpenCode 当前已验证可用的模型包括：
-
+### 示例 2：指定特定 Agent 与模型分工
 ```text
-deepseek/deepseek-flash
-deepseek/deepseek-v4-pro
+请使用 $orca-supervised-orchestration。
+这个重构任务由你做主控（Captain）：后端核心逻辑派给 codex，静态扫描和文档同步派给 opencode，最后由你在主控做独立代码审查和验收。请开始规划。
 ```
 
-本目录中的 Skill 文件已通过 Codex Skill 结构校验。
+### 示例 3：先深度对齐，再多 Agent 编排
+```text
+请同时使用 $orca-deep-ask 和 $orca-supervised-orchestration。
+我想重构整个插件的通信与鉴权架构。请先按深度追问流程和我对齐专业规格，等我确认后再拆分子任务派发 Worker 施工。
+```
+
+---
+
+## 四、目录结构说明
+
+```text
+orca-supervised-orchestration/
+├── SKILL.md                         # 核心指令：路由优先级、默认角色表、监督生命周期、质量门控与强制清理规范
+├── README.md                        # 本使用说明文档
+├── agents/
+│   └── openai.yaml                  # Agent 能力与配置声明
+└── references/
+    ├── agent-routing.yaml           # 可编辑的用户级默认角色-Agent-模型路由模板
+    ├── beginner-guide.md            # 小白入门指南：从零上手 Orca 多 Agent 监督编排
+    ├── cli-contract.md              # Orca 编排 CLI 精确命令手册（run/task/worker-start/worker-release 等）
+    ├── plugin-evaluation.md         # 评估是否需要为编排增加可视化侧边栏面板的决策参考
+    └── public-inspiration.md        # 借鉴开源多 Agent 路由思想的设计笔记
+```
+
+---
+
+## 五、安装与更新方式
+
+- **推荐方式（一键安装与更新）**：在 Orca 中打开侧边栏插件 **「夜夜 Agent 工作台 → Skill 管家」**，搜索 `orca-supervised-orchestration` 一键安装或拉取最新版本。
+- **唯一最新标准（SSOT）**：本 GitHub 仓库为 `orca-supervised-orchestration` 的唯一权威源（Single Source of Truth）。所有路由规范与 CLI 契约更新均以本仓库 `main` 分支为准。
