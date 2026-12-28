@@ -1,4 +1,4 @@
 interface:
-  display_name: "Orca Multi Agent Coordinator"
-  short_description: "Route Orca chat agents by task difficulty and collect evidence"
-  default_prompt: "Use the multi-agent routing rules to split this task, dispatch suitable Orca chat agents, wait for reports, and complete acceptance review."
+  display_name: "Orca 原生对话协作"
+  short_description: "按需拆分工作，复用项目结论和执行中的助手，独立核验后释放"
+  default_prompt: "使用 $orca-supervised-orchestration 在当前对话完成任务，优先复用已核实的信息，只派必要角色。"

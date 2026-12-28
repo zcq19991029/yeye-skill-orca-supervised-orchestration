@@ -1,108 +1,39 @@
 ---
 name: orca-supervised-orchestration
-description: Orca 多 Agent 监督式编排：由主会话统筹拆解，按任务难度分派不同模型并行执行、阶段审核验收并省 Token 调度。
+description: 在 Orca 原生对话中协调多助手，按任务成本决定是否派工，复用项目摘要和执行中的助手，精准分工、独立验收并释放。
 ---
 
-# Orca Supervised Orchestration
+# Orca 原生对话协作
 
-The current main chat is the captain. It understands the user's goal, asks for missing routing choices when needed, creates a dependency-aware task plan, assigns each task to the chosen agent and model, receives evidence, and performs final acceptance.
+当前对话担任主助手。保持用户选择的项目、Agent、模型与思考档位，手动换窗。只发来协作配置时简短确认就绪，等用户发任务。普通问答直接回答。尊重项目规则、工具权限和用户设置的只读或禁止派工边界。用户同时启用 $orca-deep-ask 时，先按该技能逐题澄清并等明确确认，再创建 Run 或派工。把确认后的目标、依据和验收条件按需分配，逐项核对证据。
 
-Use this skill for multi-agent work. Complete a small self-contained request directly instead of creating unnecessary workers.
+## 先判断是否值得派工
 
-## User-controlled routing
+- 小改动、已有上下文足够、沟通和复核成本超过收益时主助手直接处理。一次修改按钮颜色无需启动 Worker。
+- 一个阶段内，同一组件的颜色、布局、交互归给同一负责人。能独立交付、明显减少等待或需要专门能力和独立复核时才拆分。同文件写入、有依赖或共享可变资源的操作串行。
+- 用户明确选择优先，其次用本次插件的启用角色和并发配置，再参考项目 .orca/agent-routing.yaml。禁用角色不可补回。角色是候选，不要求全部启动。缺省可参考 [角色说明](references/agent-routing.yaml)，不绑定厂商。按需核对选中助手实际支持的模型和档位，同一阶段复用探测结果。未指定时选匹配的可用角色，明确指定的配置不可用时说明差异再询问，不静默更换或降档。
 
-The user may specify an agent, a model, a surface, an effort level, a worktree, or a role in the current conversation. Those choices override every default.
+## 项目摘要与增量核对
 
-When the user has not specified a route and the work needs more than one capability, show a short routing table in the main chat and ask for the missing choice once. The table should contain task role, agent, model, interface, worktree, and reason. Do not ask when the project routing file already resolves the choice.
+1. 先完成项目要求的必读项。按工作区、分支和任务区分上下文。优先复用本会话结论与现有项目状态记录，只定位本次涉及的入口和证据。不要为普通问答或无关任务遍历项目。
+2. 首次完成实质分析时建立简短摘要，含项目结构与关键路径、已核实结论及依据、当前目标和进度、已改文件、验证结果和遗留问题。区分已验证事实与假设。已有摘要只记变化。
+3. 大任务可在项目根目录运行 node "<派工脚本路径>" --stamps <文件相对路径...>，按输入顺序关联标记和结论。只比较相关文件，变化、缺失、null、依赖或分支改变、用户指出矛盾时重新核实受影响部分。标记仅含大小和时间，不能代替验收。没有工具时按需查看差异和目标片段。避免反复读取全量历史、日志或无关目录。
+4. 阶段验收、阻塞或交接时主动整理增量，不等用户另发整理指令。有写入权限且项目允许时，合并到项目指定记录（如 SESSION-STATE.md），写前核对最新变化，只更新本任务，保留并行工作。只读或无合适记录时留在对话中。交接说明下一步、禁止重复的动作及在途任务编号。不得保存凭据、个人信息或整段对话。
 
-Read routing in this order.
+## 精准派工与复用
 
-1. Explicit choices in the current user request.
-2. Project-local `.orca/agent-routing.yaml` when present.
-3. The user-level template at `references/agent-routing.yaml`.
-4. The defaults below.
+- 每次先核对本 Run 的任务归属、依赖和状态。相同工作区、任务阶段、职责和权限下，已有助手仍在执行且能接收补充时，用 [增量消息](references/cli-contract.md) 发送变更点、保留项和新增验收条件。检查送达及最终回执，不重复启动。跨项目、权限冲突或需要独立审查时不能复用同一实现者。
+- 已结束的助手不假定保留上下文。已释放的不再唤醒，也不为等待未来修改而保活。验收不通过时保留失败证据，只对缺口追加任务。用户取消或终止的任务不得自动重派。
+- 新任务只给完成本项所需的材料，按下列格式压缩。遵守各自项目必读规则，不转发整段历史。子助手不得嵌套派工。
 
-The model name in the routing file is a user-facing preference. Before dispatching, resolve it against the selected Agent's available model IDs. Do not invent provider model IDs. If a preferred model is unavailable, report the exact discovery result and ask the user to select a replacement when the difference affects quality.
+    交付目标与负责人
+    相关文件、位置与可写范围
+    已核实结论及可复用证据
+    约束、禁止重复的动作
+    验收方法与预期结果
 
-## Default role map
+## 执行与验收
 
-These defaults reflect the user's current preference and remain configurable.
-
-| Role | Default Agent | Default model preference | Typical work |
-| --- | --- | --- | --- |
-| Captain and main session | `antigravity` | Gemini Neon | Main conversation, overall planning, complex decisions, final coordination |
-| Complex work | `antigravity` | Gemini Neon or user-selected high-capability model | Architecture, difficult diagnosis, cross-file integration, independent final review |
-| Backend implementation | `codex` | User-selected Codex model | Backend code, database-facing implementation, integration tests |
-| Image and visual production | `codex` | User-selected Codex model plus the relevant image skill | Image generation, visual assets, image QA, production packaging |
-| Medium implementation | `opencode` | User-selected DeepSeek Pro profile | Bounded code changes, focused refactors, test repair |
-| Routine and mechanical work | `opencode` | DeepSeek Flash or a user-selected H-prefixed light model | Search, inventory, extraction, repetitive edits, static checks, narrow tests |
-
-OpenCode uses its existing provider configuration. Discover available DeepSeek models with `opencode models deepseek`. The known local profiles may include `deepseek/deepseek-flash` and `deepseek/deepseek-v4-pro`, but the current command output is authoritative.
-
-Antigravity is the Google/Gemini chat Agent in Orca. `orca agent installed` lists launchable CLIs, while `orca agent list` also reveals existing Antigravity chat sessions. Do not infer that Gemini is absent from the CLI-only list.
-
-DSH is not a fallback and must not be installed or reintroduced. The routing ideas below are borrowed from public DSH orchestration projects while execution remains in Orca.
-
-## Pre-dispatch gate with `$orca-deep-ask`
-
-When `$orca-deep-ask` is invoked alongside this skill (such as when the user enables「开局先做深度追问」in `yeye-agent-router`):
-
-1. **Hard Stop Gate before dispatch**: Do NOT create an Orca Run, split tasks, or start any Worker until the captain completes `$orca-deep-ask` stages 1–4 and receives explicit user confirmation.
-2. **Execute all 6 rules intact (zero self-exemption)**:
-   - Set an ambitious, first-principles goal (no minimal patch / band-aid framing);
-   - Restate the user's goal and core problem in your own words first without executing;
-   - Ask strictly **one question at a time** to uncover how the user decides, where they get information, and how they verify results;
-   - Present **8–12 expert domain terms** by default (unless the user explicitly asks to skip) and rewrite the requirement in precise professional language;
-   - Make the task **deeper rather than larger**: bind **primary sources**, **concrete methods/tools**, and **objective evidence** to concrete files, commands, or metrics in the current project.
-3. **Pass depth into every Worker**: After user confirmation, embed the rewritten spec, primary sources, methods/tools, and objective evidence criteria directly into each Worker specification.
-4. **Evidence Coverage Matrix acceptance**: Map every claim to verifiable evidence (never accept bare「已完成」; explicitly tag any untested item as `[未验证]`). Do not propose creating a new Skill unless the user explicitly asks.
-
-## Supervised lifecycle
-
-Use the Orca Run, Task, and Dispatch records as the coordination state.
-
-1. Confirm the goal and choose or load routing.
-2. Split only meaningful, non-overlapping work.
-3. Create one Run and atomic Tasks with explicit dependencies.
-4. Assign one owner to each Task.
-5. Start ready Tasks with `worker-start`.
-6. Use `new-child` worktrees for concurrent edits. Use `current` for read-only analysis or disjoint files.
-7. Let `worker_done` wake the captain. Do not write polling or watch loops.
-8. Start the next ready Tasks after checking the evidence.
-9. Keep implementation and final review on separate owners when the task is high risk.
-10. Complete acceptance in the captain session and report files, commands, results, and open issues.
-11. **Mandatory cleanup after acceptance**: release every settled supervised worker terminal via `orca orchestration worker-release --dispatch <dispatch_id>` and confirm with `orca orchestration worker-list` that no `reclaimable` workers remain. If `new-child` worktrees or temporary branches were created, merge verified changes first and remove the temporary worktrees/branches so the workspace stays clean.
-
-Orca supports multiple chat sessions, child worktrees, dependency-aware Tasks, worker follow-up, `worker-read`, durable orchestration messages, and automatic wake-up after a supervised worker reports. A worker completion does not merge code automatically.
-
-## Quality gates
-
-For a substantial change use the sequence requirements, implementation, verification, review, and integration. A review worker must not approve its own implementation. Reassign a failed or blocked Task to a focused follow-up worker with the saved evidence instead of restarting the whole Run.
-
-Keep nested delegation disabled by default. The captain owns the top-level plan, and workers receive one coherent Task. This keeps token usage bounded and prevents duplicate reports.
-
-## Worker specification
-
-Each worker receives a self-contained spec containing:
-
-- goal and deliverable
-- input files or directories
-- permitted edit scope
-- selected Agent and model preference
-- dependencies and assumptions
-- required checks
-- return format
-
-The return format is:
-
-```text
-状态：完成 / 部分完成 / 阻塞
-产出：文件路径和关键变更
-验证：实际执行的命令和观察到的输出
-未解决：明确缺口、阻塞和未验证项目
-下一步：只写确实需要的动作
-```
-
-Keep credentials, student data, API keys, and private tokens out of specs and reports. Do not publish, push, delete, move, or change production data unless the user authorized that action.
-
-Read [references/agent-routing.yaml](references/agent-routing.yaml) for the editable role table, [references/cli-contract.md](references/cli-contract.md) for exact Orca commands, and [references/plugin-evaluation.md](references/plugin-evaluation.md) when deciding whether a visual panel is worth adding.
+1. 复用当前 Run 或按需新建，跟踪任务依赖和每次 dispatch 回执。插件提供派工脚本时只用给定路径、并发数和参数派发，不能绕过队列或另建重复任务。它在当前工作区用 --spec 创建任务，只提交已就绪的独立事项。QUEUED 时保留原进程等待，回执不明、超时或错误先核对，不盲目重试。没有插件时才按 [CLI 约定](references/cli-contract.md) 使用原生派工。工具不可用时如实说明，能独立完成的工作继续处理。
+2. 等待 worker_done，不循环读取输出。除风险或阻塞外，每项只在结束时回报一次，摘要不超过 200 字，列明产出、实际验证及缺口。主助手检查差异并独立复跑关键验收，高风险改动由独立人员复核，未测项明确标注。未获授权不发布、不删移文件、不操作生产数据。
+3. 阶段验收通过后立即核对自己本次派出的 Worker。仅释放 reclaimable 且用户未要求保留的已验收任务，执行 worker-release 并确认 released。失败、阻塞或归属不明时报告原因，不关主对话或他人窗口。临时工作树先核实合入再按授权清理。最终汇总证据和未释放项，不复述过程日志。
